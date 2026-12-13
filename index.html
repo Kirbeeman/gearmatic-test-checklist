@@ -70,6 +70,27 @@
   }
   .cmd button { flex-shrink: 0; min-width: 72px; }
   .cmd button.copied { background: var(--green); border-color: var(--green); color: #fff; }
+  .result, .shared { margin: 10px 0 0 56px; }
+  .result textarea {
+    width: 100%; min-height: 64px; resize: vertical;
+    background: var(--code); color: #cfd8e3; border: 1px solid var(--border); border-radius: 6px;
+    padding: 8px 10px; font: 12.5px/1.45 Consolas, "Cascadia Mono", monospace;
+  }
+  .result textarea:focus { outline: none; border-color: var(--gold); }
+  .result-actions { display: flex; gap: 10px; align-items: center; margin-top: 6px; }
+  .saved { color: var(--muted); font-size: 12px; }
+  .shared-head { color: var(--gold); font-size: 13px; font-weight: 600; }
+  .shared-item {
+    background: var(--panel2); border-left: 3px solid var(--gold); border-radius: 4px;
+    padding: 8px 10px; margin-top: 6px;
+  }
+  .shared-meta { color: var(--muted); font-size: 12px; }
+  .shared-meta a { color: var(--gold); }
+  .shared-item pre {
+    margin: 4px 0 0; white-space: pre-wrap; word-break: break-all;
+    font: 12px/1.45 Consolas, "Cascadia Mono", monospace; color: #cfd8e3;
+  }
+  #shared-status { color: var(--muted); font-size: 13px; }
   footer { text-align: center; color: var(--muted); font-size: 13px; padding: 10px 20px 30px; }
   @media (max-width: 600px) {
     .then, .cmd { margin-left: 0; }
@@ -84,6 +105,7 @@
     <h1>GearMatic Test Checklist</h1>
     <div class="progress"><div id="bar"></div></div>
     <span id="count">0 / 0</span>
+    <button id="refresh" title="Reload posted results">Refresh results</button>
     <button id="reset" title="Uncheck everything">Reset</button>
   </div>
 </header>
@@ -92,7 +114,11 @@
   <div class="notes">
     Do the action, click <b>Copy</b>, paste into WoW chat, press Enter, then tick the box.
     Your checkmarks are saved in this browser.<br>
-    <b>Do section A before section B</b> — both use the name <code>GMK</code>, and running A4 after B causes an error.
+    <b>Do section A before section B</b> — both use the name <code>GMK</code>, and running A4 after B causes an error.<br>
+    <b>Sharing results:</b> paste the chat output into the box under a step and click <b>Post to page</b>.
+    GitHub opens with it filled in — click <b>Create</b> there (you can drag screenshots in too).
+    Posted results show up under each step for everyone. Needs a GitHub account.<br>
+    <span id="shared-status">Loading posted results…</span>
   </div>
   <div id="sections"></div>
 </main>
@@ -168,6 +194,77 @@ function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } ca
 function save(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {} }
 let state = load();
 
+const OUT_KEY = 'gearmatic-test-outputs';
+let outputs = {};
+try { outputs = JSON.parse(localStorage.getItem(OUT_KEY)) || {}; } catch (e) {}
+function saveOutputs() { try { localStorage.setItem(OUT_KEY, JSON.stringify(outputs)); } catch (e) {} }
+
+// ---- Shared results via GitHub Issues --------------------------------------
+const REPO = 'Kirbeeman/gearmatic-test-checklist';
+
+function postResult(step, text, msg) {
+  if (!text.trim()) { msg.textContent = 'Paste the output first.'; return; }
+  const title = `[${step.id}] ${step.title}`;
+  const body = `**Step ${step.id}:** ${step.title}\n\n\`\`\`\n${text.trim()}\n\`\`\`\n\n<!-- Drag screenshots here if you have them -->\n`;
+  let url = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+  if (url.length > 7000) {
+    // Too long for a link: copy it instead and have them paste
+    copy(body, { textContent: '', classList: { add() {}, remove() {} } });
+    url = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent('Your output was copied. Click here and press Ctrl+V.')}`;
+    msg.textContent = 'Output copied — paste it into the GitHub box.';
+  } else {
+    msg.textContent = 'Click Create on the GitHub tab to finish.';
+  }
+  window.open(url, '_blank', 'noopener');
+}
+
+async function loadShared() {
+  const status = document.getElementById('shared-status');
+  document.querySelectorAll('.shared').forEach(d => d.replaceChildren());
+  status.textContent = 'Loading posted results…';
+  try {
+    const r = await fetch(`https://api.github.com/repos/${REPO}/issues?state=all&per_page=100&sort=created&direction=asc`,
+                          { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+    if (!r.ok) throw new Error('GitHub said ' + r.status);
+    const issues = await r.json();
+    let count = 0;
+    issues.forEach(iss => {
+      if (iss.pull_request) return;
+      const m = /^\[([A-Z]\d+)\]/.exec(iss.title || '');
+      if (!m) return;
+      const box = document.getElementById('shared-' + m[1]);
+      if (!box) return;
+      if (!box.firstChild) {
+        const h = document.createElement('div');
+        h.className = 'shared-head'; h.textContent = 'Posted results';
+        box.appendChild(h);
+      }
+      const item = document.createElement('div');
+      item.className = 'shared-item';
+      const meta = document.createElement('div');
+      meta.className = 'shared-meta';
+      const when = new Date(iss.created_at).toLocaleString();
+      meta.textContent = `${iss.user ? iss.user.login : 'someone'} · ${when} · `;
+      const link = document.createElement('a');
+      link.href = iss.html_url; link.target = '_blank'; link.rel = 'noopener';
+      link.textContent = 'view on GitHub (screenshots)';
+      meta.appendChild(link);
+      const pre = document.createElement('pre');
+      pre.textContent = (iss.body || '')
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/^\*\*Step [^\n]*\n+/, '')
+        .replace(/```/g, '')
+        .trim();
+      item.append(meta, pre);
+      box.appendChild(item);
+      count++;
+    });
+    status.textContent = count ? `${count} posted result${count === 1 ? '' : 's'} loaded.` : 'No results posted yet.';
+  } catch (e) {
+    status.textContent = "Couldn't load posted results right now (" + e.message + '). Try Refresh results in a minute.';
+  }
+}
+
 // ---- Render ----------------------------------------------------------------
 const root = document.getElementById('sections');
 let total = 0;
@@ -210,6 +307,35 @@ SECTIONS.forEach(sec => {
       t.className = 'then'; t.textContent = step.then;
       el.appendChild(t);
     }
+
+    // Paste-your-output box (saved in this browser)
+    const res = document.createElement('div');
+    res.className = 'result';
+    const ta = document.createElement('textarea');
+    ta.placeholder = 'Paste the chat output here…';
+    ta.value = outputs[step.id] || '';
+    const actions = document.createElement('div');
+    actions.className = 'result-actions';
+    const post = document.createElement('button');
+    post.textContent = 'Post to page';
+    const msg = document.createElement('span');
+    msg.className = 'saved';
+    if (ta.value) msg.textContent = 'Saved in this browser';
+    ta.addEventListener('input', () => {
+      outputs[step.id] = ta.value; saveOutputs();
+      msg.textContent = 'Saved in this browser';
+    });
+    post.addEventListener('click', () => postResult(step, ta.value, msg));
+    actions.append(post, msg);
+    res.append(ta, actions);
+    el.appendChild(res);
+
+    // Results everyone has posted for this step
+    const shared = document.createElement('div');
+    shared.className = 'shared';
+    shared.id = 'shared-' + step.id;
+    el.appendChild(shared);
+
     s.appendChild(el);
   });
   root.appendChild(s);
@@ -247,7 +373,10 @@ document.getElementById('reset').addEventListener('click', () => {
   updateProgress();
 });
 
+document.getElementById('refresh').addEventListener('click', loadShared);
+
 updateProgress();
+loadShared();
 </script>
 </body>
 </html>
