@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GearMatic Test Checklist</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel2: #1e222b;
+    --border: #2a2f3a;
+    --text: #e6e6e6;
+    --muted: #9aa3b2;
+    --gold: #f0c050;
+    --green: #4caf50;
+    --code: #0b0d11;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  header {
+    position: sticky; top: 0; z-index: 10;
+    background: rgba(15,17,21,0.96);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 20px;
+    backdrop-filter: blur(4px);
+  }
+  .head-row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; max-width: 960px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0; color: var(--gold); letter-spacing: .3px; }
+  .progress { flex: 1; min-width: 180px; height: 10px; background: var(--panel2); border-radius: 6px; overflow: hidden; border: 1px solid var(--border); }
+  .progress > div { height: 100%; width: 0; background: linear-gradient(90deg, #c99a2e, var(--gold)); transition: width .25s; }
+  #count { color: var(--muted); font-size: 13px; min-width: 70px; text-align: right; }
+  button {
+    font: inherit; cursor: pointer; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--panel2); color: var(--text);
+    padding: 6px 12px;
+  }
+  button:hover { border-color: var(--gold); }
+  main { max-width: 960px; margin: 0 auto; padding: 20px; }
+  .notes {
+    background: var(--panel); border: 1px solid var(--border); border-left: 3px solid var(--gold);
+    border-radius: 8px; padding: 12px 16px; margin-bottom: 24px; color: var(--muted); font-size: 14px;
+  }
+  .notes b { color: var(--text); }
+  section { margin-bottom: 32px; }
+  h2 { font-size: 18px; margin: 0 0 4px; }
+  .section-sub { color: var(--muted); margin: 0 0 14px; font-size: 14px; }
+  .step {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    padding: 12px 14px; margin-bottom: 10px; transition: opacity .2s, border-color .2s;
+  }
+  .step.done { opacity: .5; border-color: #2f4a32; }
+  .step-top { display: flex; align-items: flex-start; gap: 10px; }
+  .step-top input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--green); cursor: pointer; flex-shrink: 0; }
+  .step-id { color: var(--gold); font-weight: 600; min-width: 28px; }
+  .step-title { flex: 1; }
+  .step-title label { cursor: pointer; }
+  .then { color: var(--muted); font-size: 14px; margin: 8px 0 0 56px; }
+  .then::before { content: "→ "; color: var(--gold); }
+  .cmd { display: flex; gap: 8px; margin: 10px 0 0 56px; align-items: stretch; }
+  .cmd code {
+    flex: 1; display: block; background: var(--code); border: 1px solid var(--border); border-radius: 6px;
+    padding: 8px 10px; font: 12.5px/1.45 Consolas, "Cascadia Mono", monospace; color: #cfd8e3;
+    white-space: pre-wrap; word-break: break-all;
+  }
+  .cmd button { flex-shrink: 0; min-width: 72px; }
+  .cmd button.copied { background: var(--green); border-color: var(--green); color: #fff; }
+  footer { text-align: center; color: var(--muted); font-size: 13px; padding: 10px 20px 30px; }
+  @media (max-width: 600px) {
+    .then, .cmd { margin-left: 0; }
+    .cmd { flex-direction: column; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="head-row">
+    <h1>GearMatic Test Checklist</h1>
+    <div class="progress"><div id="bar"></div></div>
+    <span id="count">0 / 0</span>
+    <button id="reset" title="Uncheck everything">Reset</button>
+  </div>
+</header>
+
+<main>
+  <div class="notes">
+    Do the action, click <b>Copy</b>, paste into WoW chat, press Enter, then tick the box.
+    Your checkmarks are saved in this browser.<br>
+    <b>Do section A before section B</b> — both use the name <code>GMK</code>, and running A4 after B causes an error.
+  </div>
+  <div id="sections"></div>
+</main>
+
+<footer>Screenshot the chat output after each step and send it to the GearMatic dev.</footer>
+
+<script>
+// ---- Commands (shared ones defined once) ---------------------------------
+const C = {
+  group:   '/run print("method",C_PartyInfo.GetLootMethod(),"thr",GetLootThreshold(),"size",GetNumGroupMembers(),"inst",select(8,GetInstanceInfo()),"diff",select(3,GetInstanceInfo()))',
+  lootWin: '/run for i=1,GetNumLootItems() do local g,q=GetLootSourceInfo(i) print(i,GetLootSlotType(i),issecretvalue(g) and "SECRET" or g,q,(GetLootSlotLink(i) or "nil"):gsub("|","!")) end',
+  bossArm: '/run GMP=GMP or CreateFrame("Frame") GMP:RegisterEvent("ENCOUNTER_LOOT_RECEIVED") GMP:RegisterEvent("ENCOUNTER_END") GMP:SetScript("OnEvent",function(_,e,a,b,c,d,f,g) print(e,a,b,c,d,f,g) end) print("armed")',
+  history: '/run local d=C_LootHistory.GetAllEncounterInfos() print("enc",#d) for i=1,math.min(#d,3) do local e=d[i] local x=C_LootHistory.GetSortedDropsForEncounter(e.encounterID) print(e.encounterID,e.encounterName,x and #x) end',
+  spec:    '/run print("lootspec",GetLootSpecialization(),"spec",C_SpecializationInfo.GetSpecialization(),"build",GetBuildInfo())',
+  killArm: '/run GMK=GMK or CreateFrame("Frame") GMK:RegisterEvent("PARTY_KILL") GMK:RegisterEvent("UNIT_LOOT") GMK:SetScript("OnEvent",function(_,e,a,b) print(e,issecretvalue(a) and "SECRET" or a,issecretvalue(b) and "SECRET" or b) end)',
+  ah1: '/run local l=UnitLevel("player") C_AuctionHouse.SendBrowseQuery({searchString="",sorts={{sortOrder=0,reverseSort=false}},minLevel=l-10,maxLevel=l,filters={2},itemClassFilters={{classID=2},{classID=4}}}) print("sent")',
+  ah2: '/run local r=C_AuctionHouse.GetBrowseResults() print("keys",#r,"full",C_AuctionHouse.HasFullBrowseResults()) local k=r[1].itemKey GMK=k print(k.itemID,k.itemLevel,k.itemSuffix,r[1].minPrice)',
+  ah3: '/run C_AuctionHouse.SendSearchQuery(GMK,{{sortOrder=Enum.AuctionHouseSortOrder.Buyout,reverseSort=false}},false) print("search sent",C_AuctionHouse.IsThrottledMessageSystemReady())',
+  ah4: '/run local n=C_AuctionHouse.GetNumItemSearchResults(GMK) print("n",n) for i=1,math.min(n,3) do local s=C_AuctionHouse.GetItemSearchResultInfo(GMK,i) print(s.buyoutAmount,(s.itemLink or "nil"):gsub("|","!")) end',
+  ah5: '/run local s=C_AuctionHouse.GetItemSearchResultInfo(GMK,1) local l=s and s.itemLink print(l and C_Item.GetDetailedItemLevelInfo(l),GMK.itemLevel,C_AuctionHouse.GetItemKeyRequiredLevel(GMK))',
+  in1: '/run for _,u in ipairs({"target","party1","raid1"}) do if UnitExists(u) then print(u,C_Secrets.ShouldUnitIdentityBeSecret(u),issecretvalue(UnitGUID(u)),issecretvalue(GetInventoryItemLink(u,1))) end end',
+  in2: '/run NotifyInspect("target") C_Timer.After(2,function() print("spec",GetInspectSpecialization("target"),(GetInventoryItemLink("target",16) or "nil"):gsub("|","!")) end)',
+  in3: '/run print("can",CanInspect("target"),"combat",InCombatLockdown(),"restricted",C_Secrets.HasSecretRestrictions())'
+};
+
+const inspectSet = [C.in1, C.in2, C.in3];
+
+// ---- Checklist -------------------------------------------------------------
+const SECTIONS = [
+  {
+    title: 'A. Loot',
+    sub: 'Group, loot window, and boss-kill tests.',
+    steps: [
+      { id: 'A1', title: 'In a dungeon group', cmds: [C.group] },
+      { id: 'A2', title: 'In a raid group (same command again)', cmds: [C.group] },
+      { id: 'A3', title: 'Anywhere', cmds: [C.spec] },
+      { id: 'A4', title: 'Arm the kill tracker (run once, anywhere)', cmds: [C.killArm],
+        then: 'Kill one mob outdoors and one mob in a dungeon. Screenshot what prints.' },
+      { id: 'A5', title: 'Kill a solo outdoor mob and open its loot window', cmds: [C.lootWin] },
+      { id: 'A6', title: 'Before a dungeon boss: arm the boss tracker', cmds: [C.bossArm],
+        then: 'Kill the boss. Screenshot what prints at the kill.' },
+      { id: 'A7', title: 'Open the dungeon boss loot window', cmds: [C.lootWin] },
+      { id: 'A8', title: 'Kill a raid boss and open its loot window', cmds: [C.lootWin] },
+      { id: 'A9', title: 'Right after that raid boss', cmds: [C.history] }
+    ]
+  },
+  {
+    title: 'B. Auction house',
+    sub: 'At an auctioneer. Run in order, about 2 seconds apart.',
+    steps: [
+      { id: 'B1', title: 'Send browse query', cmds: [C.ah1] },
+      { id: 'B2', title: 'Read browse results', cmds: [C.ah2] },
+      { id: 'B3', title: 'Wait 10 seconds, then run B2 again', cmds: [C.ah2] },
+      { id: 'B4', title: 'Send item search', cmds: [C.ah3] },
+      { id: 'B5', title: 'Read search results', cmds: [C.ah4] },
+      { id: 'B6', title: 'Item level check', cmds: [C.ah5] }
+    ]
+  },
+  {
+    title: 'C. Inspect',
+    sub: 'Target another player, then run all 3 commands, in this order. Repeat in each location.',
+    steps: [
+      { id: 'C1', title: 'In a city', cmds: inspectSet },
+      { id: 'C2', title: 'In a raid group, outdoors', cmds: inspectSet },
+      { id: 'C3', title: 'Inside a dungeon, between pulls', cmds: inspectSet }
+    ]
+  }
+];
+
+// ---- Saved progress (safe if storage is unavailable) -----------------------
+const KEY = 'gearmatic-test-checklist';
+function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } }
+function save(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {} }
+let state = load();
+
+// ---- Render ----------------------------------------------------------------
+const root = document.getElementById('sections');
+let total = 0;
+
+SECTIONS.forEach(sec => {
+  const s = document.createElement('section');
+  s.innerHTML = `<h2>${sec.title}</h2><p class="section-sub">${sec.sub}</p>`;
+  sec.steps.forEach(step => {
+    total++;
+    const el = document.createElement('div');
+    el.className = 'step' + (state[step.id] ? ' done' : '');
+
+    const top = document.createElement('div');
+    top.className = 'step-top';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.id = 'cb-' + step.id; cb.checked = !!state[step.id];
+    cb.addEventListener('change', () => {
+      state[step.id] = cb.checked; save(state);
+      el.classList.toggle('done', cb.checked); updateProgress();
+    });
+    top.appendChild(cb);
+    top.insertAdjacentHTML('beforeend',
+      `<span class="step-id">${step.id}</span><span class="step-title"><label for="cb-${step.id}">${step.title}</label></span>`);
+    el.appendChild(top);
+
+    step.cmds.forEach(cmd => {
+      const row = document.createElement('div');
+      row.className = 'cmd';
+      const code = document.createElement('code');
+      code.textContent = cmd;
+      const btn = document.createElement('button');
+      btn.textContent = 'Copy';
+      btn.addEventListener('click', () => copy(cmd, btn));
+      row.append(code, btn);
+      el.appendChild(row);
+    });
+
+    if (step.then) {
+      const t = document.createElement('div');
+      t.className = 'then'; t.textContent = step.then;
+      el.appendChild(t);
+    }
+    s.appendChild(el);
+  });
+  root.appendChild(s);
+});
+
+function copy(text, btn) {
+  const done = () => {
+    btn.textContent = 'Copied'; btn.classList.add('copied');
+    setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('copied'); }, 1200);
+  };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done, () => fallback(text, done));
+  } else {
+    fallback(text, done);
+  }
+}
+function fallback(text, done) {
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); done(); } catch (e) {}
+  ta.remove();
+}
+
+function updateProgress() {
+  const n = Object.values(state).filter(Boolean).length;
+  document.getElementById('count').textContent = `${n} / ${total}`;
+  document.getElementById('bar').style.width = (total ? (n / total * 100) : 0) + '%';
+}
+
+document.getElementById('reset').addEventListener('click', () => {
+  state = {}; save(state);
+  document.querySelectorAll('.step').forEach(s => s.classList.remove('done'));
+  document.querySelectorAll('.step input').forEach(c => c.checked = false);
+  updateProgress();
+});
+
+updateProgress();
+</script>
+</body>
+</html>
